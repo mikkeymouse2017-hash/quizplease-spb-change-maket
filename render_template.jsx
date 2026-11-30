@@ -209,9 +209,11 @@ try {
 
     var textHits = [];
     var soCandidates = [];
+    var textLayers = [];
     walkLayers(doc.layers, function (layer) {
         if (layer.kind == LayerKind.TEXT) {
             var txt = layer.textItem.contents;
+            textLayers.push(layer);
             if (txt.indexOf(OLD_TAG) >= 0 || txt.indexOf(OLD_SITE) >= 0) {
                 textHits.push({
                     layer: layer,
@@ -306,46 +308,63 @@ try {
         log('ALIGN_RIGHT ' + Math.round(alignRight));
     }
 
-    log('SO_CANDIDATES=' + soCandidates.length);
-
-    // Text layers with target strings define the bottom "branding" band.
-    var bandMinY = 1e9, bandMaxY = -1e9, bandMinX = 1e9, bandMaxX = -1e9;
-    for (var h = 0; h < textHits.length; h++) {
-        var tb = textHits[h].layer.bounds;
-        var cy = (tb[1].value + tb[3].value) / 2;
-        var cx = (tb[0].value + tb[2].value) / 2;
-        if (cy < bandMinY) bandMinY = cy;
-        if (cy > bandMaxY) bandMaxY = cy;
-        if (cx < bandMinX) bandMinX = cx;
-        if (cx > bandMaxX) bandMaxX = cx;
-    }
-
-    var scored = [];
-    for (var q = 0; q < soCandidates.length; q++) {
-        var c = soCandidates[q];
-        log('SO ' + c.name + ' ' + Math.round(c.w) + 'x' + Math.round(c.h));
-        var cx = (c.layer.bounds[0].value + c.layer.bounds[2].value) / 2;
-        var cy = (c.layer.bounds[1].value + c.layer.bounds[3].value) / 2;
-        var square = Math.abs(c.w - c.h) < 20 && c.w > 120 && c.w < 700;
-        var named = /qr|\u043a\u043b\u0438\u043a|\u0438\u043a\u043e\u043d\u043a|\u0434\u0432\u0430\u0436\u0434\u044b|icon|click|\u043a\u043e\u0434/i.test(c.name);
-        var inBand = cy >= bandMinY - 350 && cy <= bandMaxY + 350;
-        var between = cx >= bandMinX - 100 && cx <= bandMaxX + 100;
-        if ((square && (named || (inBand && between))) || (c.group && named)) {
-            scored.push({
-                layer: c.layer,
-                name: c.name,
-                score: (named ? 2 : 0) + (c.group ? 3 : 0) + (inBand ? 2 : 0) + (between ? 1 : 0)
-            });
+    // Instruction sheets carry the same branding text but show a logo at the
+    // bottom instead of a QR code. Replacing that logo with a QR ruins the
+    // layout, so a long multi-line paragraph (or a descriptive file name)
+    // marks the document as an instruction and leaves the QR area untouched.
+    function isInstructionSheet(docName, layers) {
+        if (/\u0438\u043d\u0441\u0442\u0440\u0443\u043a\u0446|instruction/i.test(String(docName))) return true;
+        for (var i = 0; i < layers.length; i++) {
+            var content = String(layers[i].textItem.contents);
+            if (content.length > 250 && content.split('\r').length > 3) return true;
         }
+        return false;
     }
-    scored.sort(function (a, b) { return b.score - a.score; });
-    if (scored.length > 1 && scored[0].score == scored[1].score) {
-        throw new Error('\u041d\u0435\u043e\u0434\u043d\u043e\u0437\u043d\u0430\u0447\u043d\u044b\u0439 QR-\u0441\u043b\u043e\u0439: ' + scored[0].name + ' / ' + scored[1].name);
-    }
-    var qrLayer = scored.length ? scored[0].layer : null;
-    if (!qrLayer) throw new Error('QR smart object could not be identified');
 
-    replaceQrByOverlay(doc, qrLayer, QR_PATH);
+    if (isInstructionSheet(doc.name, textLayers)) {
+        log('QR_SKIPPED=instruction');
+    } else {
+        log('SO_CANDIDATES=' + soCandidates.length);
+
+        // Text layers with target strings define the bottom "branding" band.
+        var bandMinY = 1e9, bandMaxY = -1e9, bandMinX = 1e9, bandMaxX = -1e9;
+        for (var h = 0; h < textHits.length; h++) {
+            var tb = textHits[h].layer.bounds;
+            var cy = (tb[1].value + tb[3].value) / 2;
+            var cx = (tb[0].value + tb[2].value) / 2;
+            if (cy < bandMinY) bandMinY = cy;
+            if (cy > bandMaxY) bandMaxY = cy;
+            if (cx < bandMinX) bandMinX = cx;
+            if (cx > bandMaxX) bandMaxX = cx;
+        }
+
+        var scored = [];
+        for (var q = 0; q < soCandidates.length; q++) {
+            var c = soCandidates[q];
+            log('SO ' + c.name + ' ' + Math.round(c.w) + 'x' + Math.round(c.h));
+            var cx = (c.layer.bounds[0].value + c.layer.bounds[2].value) / 2;
+            var cy = (c.layer.bounds[1].value + c.layer.bounds[3].value) / 2;
+            var square = Math.abs(c.w - c.h) < 20 && c.w > 120 && c.w < 700;
+            var named = /qr|\u043a\u043b\u0438\u043a|\u0438\u043a\u043e\u043d\u043a|\u0434\u0432\u0430\u0436\u0434\u044b|icon|click|\u043a\u043e\u0434/i.test(c.name);
+            var inBand = cy >= bandMinY - 350 && cy <= bandMaxY + 350;
+            var between = cx >= bandMinX - 100 && cx <= bandMaxX + 100;
+            if ((square && (named || (inBand && between))) || (c.group && named)) {
+                scored.push({
+                    layer: c.layer,
+                    name: c.name,
+                    score: (named ? 2 : 0) + (c.group ? 3 : 0) + (inBand ? 2 : 0) + (between ? 1 : 0)
+                });
+            }
+        }
+        scored.sort(function (a, b) { return b.score - a.score; });
+        if (scored.length > 1 && scored[0].score == scored[1].score) {
+            throw new Error('\u041d\u0435\u043e\u0434\u043d\u043e\u0437\u043d\u0430\u0447\u043d\u044b\u0439 QR-\u0441\u043b\u043e\u0439: ' + scored[0].name + ' / ' + scored[1].name);
+        }
+        var qrLayer = scored.length ? scored[0].layer : null;
+        if (!qrLayer) throw new Error('QR smart object could not be identified');
+
+        replaceQrByOverlay(doc, qrLayer, QR_PATH);
+    }
 
     log('COLOR_MODE=' + doc.mode);
     // Some mockups are supplied in CMYK; the required output is always RGB.
