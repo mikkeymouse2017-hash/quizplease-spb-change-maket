@@ -65,7 +65,7 @@
   .job-row .state { color:var(--muted); font-size:11px; flex:none; }
   .job-row.done .state { color:var(--ok); }
   .job-row.error .state { color:var(--err); }
-  .error-box { margin-top:11px; color:var(--err); font-size:12px; display:none; white-space:pre-line; }
+  .error-box { margin-top:11px; color:var(--err); font-size:12px; display:none; white-space:pre-line; max-height:150px; overflow:auto; }
   .error-box.show { display:block; }
   footer { display:flex; justify-content:space-between; align-items:center; color:var(--muted); font-size:12px; padding:3px 4px 0; }
   footer button { padding:7px 11px; font-size:12px; }
@@ -206,6 +206,13 @@
       });
     });
     runBtn.disabled = running || inputs.length === 0;
+  }
+
+  function showJobErrors() {
+    var messages = jobs.filter(function (j) { return j.status === 'error'; }).map(function (j) {
+      return j.name + ': ' + (j.message || 'Ошибка');
+    });
+    showError(messages.join('\n'));
   }
 
   function renderJobs() {
@@ -358,6 +365,7 @@
       pollTimer = null;
       running = false;
       renderInputs();
+      showJobErrors();
       return;
     }
     Promise.all(pending.map(function (j) {
@@ -372,6 +380,7 @@
     })).then(function () {
       renderJobs();
       updateProgress();
+      showJobErrors();
     });
   }
 
