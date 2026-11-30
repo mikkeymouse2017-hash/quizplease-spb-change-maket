@@ -294,8 +294,8 @@ def add_input_file(path, errors, display_name: nil, origin: nil, staged: nil, mo
   end
 
   size = File.size(path)
-  if size > 300 * 1024 * 1024
-    errors << "#{name}: файл слишком большой (лимит 300 МБ)"
+  if size > 500 * 1024 * 1024
+    errors << "#{name}: файл слишком большой (лимит 500 МБ)"
     return
   end
 
@@ -358,8 +358,8 @@ def save_uploaded_parts(query, mode = 'blank')
       errors << "#{name}: нужен файл .psd"
       next
     end
-    if part.size.to_i > 300 * 1024 * 1024
-      errors << "#{name}: файл слишком большой (лимит 300 МБ)"
+    if part.size.to_i > 500 * 1024 * 1024
+      errors << "#{name}: файл слишком большой (лимит 500 МБ)"
       next
     end
     origin = "upload:#{name}:#{part.size}:#{mode}"

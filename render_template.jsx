@@ -57,11 +57,38 @@ function walkLayers(layers, visit) {
     }
 }
 
+// Newer mockups have locked groups ("footer", "bg") around the text layers.
+// A locked child cannot be edited until every locked parent is unlocked too.
+function unlockLayer(layer) {
+    if (!layer) return;
+    var p = layer;
+    while (p && p.typename != 'Document') {
+        try { p.allLocked = false; } catch (e) {}
+        p = p.parent;
+    }
+    try { layer.allLocked = false; } catch (e) {}
+}
+
+function unlockAll(doc) {
+    walkLayers(doc.layers, function (layer) { unlockLayer(layer); });
+}
+
+function hideOriginalQr(layer) {
+    unlockLayer(layer);
+    if (layer.typename == 'LayerSet') {
+        for (var i = 0; i < layer.layers.length; i++) {
+            unlockLayer(layer.layers[i]);
+            layer.layers[i].visible = false;
+        }
+    } else {
+        layer.visible = false;
+    }
+}
+
 function replaceQrByOverlay(doc, layer, filePath) {
     var b = layer.bounds;
     var w = b[2].value - b[0].value;
     var h = b[3].value - b[1].value;
-    var layerId = layer.id;
 
     // Open the embedded QR, resize it exactly to the QR layer bounds.
     var qrDoc = app.open(new File(filePath));
@@ -70,31 +97,20 @@ function replaceQrByOverlay(doc, layer, filePath) {
     qrDoc.selection.copy();
     qrDoc.close(SaveOptions.DONOTSAVECHANGES);
 
-    // Paste into the QR layer's rectangle in the mockup.
+    // Paste into the same stacking position as the original QR. Hiding the
+    // old layer/group instead of removing it also works on locked mockups.
+    hideOriginalQr(layer);
     doc.selection.select([
         [b[0].value, b[1].value],
         [b[2].value, b[1].value],
         [b[2].value, b[3].value],
         [b[0].value, b[3].value]
     ]);
-    doc.activeLayer = layer;
+    doc.activeLayer = layer.typename == 'LayerSet' && layer.layers.length ? layer.layers[0] : layer;
     doc.paste();
     doc.selection.deselect();
     log('QR_PASTED ' + Math.round(w) + 'x' + Math.round(h));
-
-    // Remove the original smart object by id (paste may change activeLayer).
-    var target = null;
-    function findById(layers) {
-        if (!layers) return;
-        for (var i = 0; i < layers.length; i++) {
-            if (layers[i].id == layerId) { target = layers[i]; return; }
-            if (layers[i].typename == 'LayerSet') findById(layers[i].layers);
-            if (target) return;
-        }
-    }
-    findById(doc.layers);
-    if (target) target.remove();
-    log('QR_OLD_LAYER_REMOVED');
+    log('QR_OLD_HIDDEN');
 }
 
 try {
@@ -134,6 +150,17 @@ try {
                 w: b[2].value - b[0].value,
                 h: b[3].value - b[1].value
             });
+        } else if (layer.typename == 'LayerSet' && /qr|\u043a\u044e?\u0430\u0440|\u043a\u043e\u0434/i.test(layer.name)) {
+            // Some new mockups build the QR from vector shapes inside a
+            // group named "qr" instead of a smart object.
+            var gb = layer.bounds;
+            soCandidates.push({
+                layer: layer,
+                name: layer.name,
+                w: gb[2].value - gb[0].value,
+                h: gb[3].value - gb[1].value,
+                group: true
+            });
         }
     });
 
@@ -145,6 +172,7 @@ try {
         var after = before;
         after = after.split(OLD_TAG).join(NEW_TAG);
         after = after.split(OLD_SITE).join(NEW_SITE);
+        unlockLayer(hit.layer);
         hit.layer.textItem.contents = after;
         log('TEXT ' + after);
     }
@@ -169,12 +197,16 @@ try {
         log('SO ' + c.name + ' ' + Math.round(c.w) + 'x' + Math.round(c.h));
         var cx = (c.layer.bounds[0].value + c.layer.bounds[2].value) / 2;
         var cy = (c.layer.bounds[1].value + c.layer.bounds[3].value) / 2;
-        var square = Math.abs(c.w - c.h) < 20 && c.w > 120 && c.w < 400;
-        var named = /qr|\u043a\u043b\u0438\u043a|\u0438\u043a\u043e\u043d\u043a|\u0434\u0432\u0430\u0436\u0434\u044b|icon|click/i.test(c.name);
+        var square = Math.abs(c.w - c.h) < 20 && c.w > 120 && c.w < 700;
+        var named = /qr|\u043a\u043b\u0438\u043a|\u0438\u043a\u043e\u043d\u043a|\u0434\u0432\u0430\u0436\u0434\u044b|icon|click|\u043a\u043e\u0434/i.test(c.name);
         var inBand = cy >= bandMinY - 350 && cy <= bandMaxY + 350;
         var between = cx >= bandMinX - 100 && cx <= bandMaxX + 100;
-        if (square && (named || (inBand && between))) {
-            scored.push({ layer: c.layer, name: c.name, score: (named ? 2 : 0) + (inBand ? 2 : 0) + (between ? 1 : 0) });
+        if ((square && (named || (inBand && between))) || (c.group && named)) {
+            scored.push({
+                layer: c.layer,
+                name: c.name,
+                score: (named ? 2 : 0) + (c.group ? 3 : 0) + (inBand ? 2 : 0) + (between ? 1 : 0)
+            });
         }
     }
     scored.sort(function (a, b) { return b.score - a.score; });
@@ -186,7 +218,13 @@ try {
 
     replaceQrByOverlay(doc, qrLayer, QR_PATH);
 
-    log('COLOR_MODE=' + doc.mode); // RGB is kept as requested
+    log('COLOR_MODE=' + doc.mode);
+    // Some mockups are supplied in CMYK; the required output is always RGB.
+    if (doc.mode != DocumentMode.RGB) {
+        doc.changeMode(ChangeMode.RGB);
+        log('CONVERTED_TO=' + doc.mode);
+    }
+    unlockAll(doc);
     doc.flatten();
     log('FLATTENED');
 
