@@ -69,10 +69,6 @@ function unlockLayer(layer) {
     try { layer.allLocked = false; } catch (e) {}
 }
 
-function unlockAll(doc) {
-    walkLayers(doc.layers, function (layer) { unlockLayer(layer); });
-}
-
 function hideOriginalQr(layer) {
     unlockLayer(layer);
     if (layer.typename == 'LayerSet') {
@@ -140,7 +136,12 @@ try {
         if (layer.kind == LayerKind.TEXT) {
             var txt = layer.textItem.contents;
             if (txt.indexOf(OLD_TAG) >= 0 || txt.indexOf(OLD_SITE) >= 0) {
-                textHits.push({ layer: layer, before: txt });
+                textHits.push({
+                    layer: layer,
+                    before: txt,
+                    hasTag: txt.indexOf(OLD_TAG) >= 0,
+                    hasSite: txt.indexOf(OLD_SITE) >= 0
+                });
             }
         } else if (layer.kind == LayerKind.SMARTOBJECT) {
             var b = layer.bounds;
@@ -166,6 +167,18 @@ try {
 
     log('TEXT_HITS=' + textHits.length);
     if (textHits.length == 0) throw new Error('No text layers with target strings found');
+
+    // Remember the original right edge before the text gets longer. Only the
+    // site and hashtag layers are involved; no other text layer is touched.
+    var siteHit = null, tagHit = null;
+    for (var a = 0; a < textHits.length; a++) {
+        if (!siteHit && textHits[a].hasSite) siteHit = textHits[a];
+        if (!tagHit && textHits[a].hasTag) tagHit = textHits[a];
+    }
+    var alignRight = (siteHit && tagHit && siteHit.layer !== tagHit.layer)
+        ? Math.max(siteHit.layer.bounds[2].value, tagHit.layer.bounds[2].value)
+        : null;
+
     for (var t = 0; t < textHits.length; t++) {
         var hit = textHits[t];
         var before = hit.before;
@@ -174,7 +187,18 @@ try {
         after = after.split(OLD_SITE).join(NEW_SITE);
         unlockLayer(hit.layer);
         hit.layer.textItem.contents = after;
+        if (alignRight !== null && (hit === siteHit || hit === tagHit)) {
+            hit.layer.textItem.justification = Justification.RIGHT;
+        }
         log('TEXT ' + after);
+    }
+
+    if (alignRight !== null) {
+        var sr = siteHit.layer.bounds[2].value;
+        var tr = tagHit.layer.bounds[2].value;
+        if (Math.abs(sr - alignRight) > 1) siteHit.layer.translate(alignRight - sr, 0);
+        if (Math.abs(tr - alignRight) > 1) tagHit.layer.translate(alignRight - tr, 0);
+        log('ALIGN_RIGHT ' + Math.round(alignRight));
     }
 
     log('SO_CANDIDATES=' + soCandidates.length);
@@ -224,7 +248,6 @@ try {
         doc.changeMode(ChangeMode.RGB);
         log('CONVERTED_TO=' + doc.mode);
     }
-    unlockAll(doc);
     doc.flatten();
     log('FLATTENED');
 
