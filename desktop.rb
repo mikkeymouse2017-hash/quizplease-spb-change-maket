@@ -17,9 +17,80 @@ ROOT = File.expand_path(__dir__)
 TEMPLATE = File.join(ROOT, 'render_template.jsx')
 EMBEDDED_QR = File.join(ROOT, 'QR_SPB.png')
 STAGE_ROOT = '/private/tmp/quizplease-spb-jobs'
-PS_APP = ENV['PS_APP'] || 'Adobe Photoshop 2023'
+
+def photoshop_app_paths
+  roots = ['/Applications', File.join(ENV['HOME'], 'Applications')]
+  paths = []
+  roots.each do |root|
+    next unless File.directory?(root)
+
+    paths.concat(Dir.glob(File.join(root, 'Adobe Photoshop*.app')))
+    paths.concat(Dir.glob(File.join(root, '*', 'Adobe Photoshop*.app')))
+    paths.concat(Dir.glob(File.join(root, '*', '*', 'Adobe Photoshop*.app')))
+  end
+
+  begin
+    out = `mdfind "kMDItemCFBundleIdentifier == 'com.adobe.Photoshop'" 2>/dev/null`
+    out.each_line do |line|
+      path = line.strip
+      paths << path if path.end_with?('.app') && File.directory?(path)
+    end
+  rescue StandardError
+    # Spotlight is optional; the directory scan above is enough.
+  end
+
+  paths.select { |p| File.directory?(p) }.uniq
+end
+
+PS_CONFIG = File.join(ENV['HOME'], 'Library/Application Support/QuizPlease SPB/photoshop_path.txt')
+
+def detect_photoshop
+  configured = ENV['PS_APP'].to_s.strip
+  if configured.empty? && File.exist?(PS_CONFIG)
+    begin
+      configured = File.read(PS_CONFIG, encoding: 'UTF-8').strip
+    rescue StandardError
+      configured = ''
+    end
+  end
+
+  unless configured.empty?
+    return configured if configured.include?('/') || configured.end_with?('.app')
+
+    found = photoshop_app_paths.find { |p| File.basename(p, '.app') == configured }
+    return found || configured
+  end
+
+  photoshop_app_paths.max_by { |p| File.basename(p, '.app')[/20\d{2}/].to_i } || 'Adobe Photoshop 2023'
+end
+
+PS_APP_PATH = detect_photoshop
+PS_APP = File.basename(PS_APP_PATH, '.app')
 JOB_TIMEOUT = (ENV['JOB_TIMEOUT'] || 600).to_i
 LOG_FILE = File.join(ENV['HOME'], 'Library/Logs/QuizPleaseSPB.log')
+
+def photoshop_running?
+  system('pgrep', '-f', "#{PS_APP}.app/Contents/MacOS", out: File::NULL, err: File::NULL)
+end
+
+# Cold-starting Photoshop with a script path can fail with -600; launch the
+# app alone first, wait for the process, then retry the script.
+def launch_photoshop(script_path = nil)
+  return true if script_path && system('open', '-j', '-a', PS_APP_PATH, script_path)
+
+  system('open', '-j', '-a', PS_APP_PATH, out: File::NULL, err: File::NULL)
+  40.times do
+    break if photoshop_running?
+    sleep 1
+  end
+  return photoshop_running? unless script_path
+
+  30.times do |attempt|
+    return true if system('open', '-j', '-a', PS_APP_PATH, script_path)
+    sleep([2 + attempt, 10].min)
+  end
+  false
+end
 
 def log(line)
   FileUtils.mkdir_p(File.dirname(LOG_FILE))
@@ -141,7 +212,8 @@ def convert(psd_path, out_path)
 
   log('Запуск Photoshop…')
   notify('Photoshop обрабатывает макет…')
-  unless system('open', '-j', '-a', PS_APP, jsx)
+  log("PHOTOSHOP=#{PS_APP_PATH}")
+  unless launch_photoshop(jsx)
     raise 'Не удалось запустить Photoshop'
   end
 

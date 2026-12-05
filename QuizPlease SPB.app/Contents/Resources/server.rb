@@ -39,27 +39,93 @@ def find_free_port(start_port)
   start_port
 end
 
-def detect_photoshop
-  return ENV['PS_APP'] unless ENV['PS_APP'].to_s.empty?
+def photoshop_app_paths
+  roots = ['/Applications', File.join(ENV['HOME'], 'Applications')]
+  paths = []
+  roots.each do |root|
+    next unless File.directory?(root)
 
-  apps = []
-  ['/Applications', '/Applications/Utilities', File.join(ENV['HOME'], 'Applications')].each do |dir|
-    next unless File.directory?(dir)
-    apps.concat(Dir.glob(File.join(dir, 'Adobe Photoshop*.app')).map { |p| File.basename(p, '.app') })
+    # Photoshop may be installed as /Applications/Adobe Photoshop 2026.app
+    # or inside a versioned folder, as Adobe usually does.
+    paths.concat(Dir.glob(File.join(root, 'Adobe Photoshop*.app')))
+    paths.concat(Dir.glob(File.join(root, '*', 'Adobe Photoshop*.app')))
+    paths.concat(Dir.glob(File.join(root, '*', '*', 'Adobe Photoshop*.app')))
   end
-  apps.uniq!
 
-  preferred = ['Adobe Photoshop 2026', 'Adobe Photoshop 2025', 'Adobe Photoshop 2024',
-               'Adobe Photoshop 2023', 'Adobe Photoshop']
-  preferred.each { |name| return name if apps.include?(name) }
+  # Spotlight also finds installs outside /Applications (external disks,
+  # custom folders) without relying on the LaunchServices application name.
+  begin
+    out = `mdfind "kMDItemCFBundleIdentifier == 'com.adobe.Photoshop'" 2>/dev/null`
+    out.each_line do |line|
+      path = line.strip
+      paths << path if path.end_with?('.app') && File.directory?(path)
+    end
+  rescue StandardError
+    # Spotlight is optional; the directory scan above is enough.
+  end
 
-  # Fall back to the newest version found (e.g. "Adobe Photoshop CC 2019").
-  apps.max_by { |name| name[/20\d{2}/].to_i } || 'Adobe Photoshop 2023'
+  paths.select { |p| File.directory?(p) }.uniq
 end
 
-PS_APP = detect_photoshop
+def photoshop_version(path)
+  File.basename(path, '.app')[/20\d{2}/].to_i
+end
+
+# A support override: if auto-detection misses a custom install, the path can
+# be written to this file once, without editing the bundle.
+PS_CONFIG = File.join(ENV['HOME'], 'Library/Application Support/QuizPlease SPB/photoshop_path.txt')
+
+# Returns the full path to the newest installed Photoshop when possible.
+# A plain name from PS_APP still works, and if nothing is found we keep the
+# old default so the error message stays meaningful.
+def detect_photoshop
+  configured = ENV['PS_APP'].to_s.strip
+  if configured.empty? && File.exist?(PS_CONFIG)
+    begin
+      configured = File.read(PS_CONFIG, encoding: 'UTF-8').strip
+    rescue StandardError
+      configured = ''
+    end
+  end
+
+  unless configured.empty?
+    return configured if configured.include?('/') || configured.end_with?('.app')
+
+    found = photoshop_app_paths.find { |p| File.basename(p, '.app') == configured }
+    return found || configured
+  end
+
+  photoshop_app_paths.max_by { |p| photoshop_version(p) } || 'Adobe Photoshop 2023'
+end
+
+PS_APP_PATH = detect_photoshop
+PS_APP = File.basename(PS_APP_PATH, '.app')
 PORT = (ENV['PORT'] || find_free_port(4567)).to_i
 JOB_TIMEOUT = (ENV['JOB_TIMEOUT'] || 600).to_i
+
+def photoshop_running?
+  system('pgrep', '-f', "#{PS_APP}.app/Contents/MacOS", out: File::NULL, err: File::NULL)
+end
+
+# `open -j -a "Photoshop" script.jsx` can fail with -600 when Photoshop has
+# to cold-start. Launch it once on its own, wait for the process, then hand
+# over the script again.
+def launch_photoshop(script_path = nil)
+  return true if script_path && system('open', '-j', '-a', PS_APP_PATH, script_path)
+
+  system('open', '-j', '-a', PS_APP_PATH, out: File::NULL, err: File::NULL)
+  40.times do
+    break if photoshop_running?
+    sleep 1
+  end
+  return photoshop_running? unless script_path
+
+  30.times do |attempt|
+    return true if system('open', '-j', '-a', PS_APP_PATH, script_path)
+    sleep([2 + attempt, 10].min)
+  end
+  false
+end
 
 OLD_TAG = '#квизплиз'
 NEW_TAG = '#квизплизспб'
@@ -202,10 +268,11 @@ def run_job(job)
   final_out = File.join(job.dir, 'out.tif')
 
   # -j launches Photoshop without stealing focus; no Apple Events are sent.
-  ok = system('open', '-j', '-a', PS_APP, jsx_path)
+  job.log << "PHOTOSHOP=#{PS_APP_PATH}"
+  ok = launch_photoshop(jsx_path)
   unless ok
     job.status = 'error'
-    job.message = "Не удалось запустить Photoshop (#{PS_APP})"
+    job.message = "Не удалось запустить Photoshop (#{PS_APP}). Проверьте, что он установлен и открывается вручную. Путь: #{PS_APP_PATH}"
     return
   end
 
@@ -567,7 +634,7 @@ server.mount_proc '/' do |req, res|
   elsif path == '/api/photoshop/restart' && req.request_method == 'POST'
     system('killall', PS_APP)
     sleep 2
-    system('open', '-j', '-a', PS_APP)
+    launch_photoshop
     json_response(res, { ok: true })
   else
     res.status = 404

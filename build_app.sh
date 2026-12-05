@@ -18,7 +18,7 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
   <key>CFBundleExecutable</key><string>quizplease_spb</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleIconFile</key><string>logo.icns</string>
-  <key>CFBundleVersion</key><string>2.10</string>
+  <key>CFBundleVersion</key><string>2.11</string>
   <key>LSMinimumSystemVersion</key><string>10.15</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSAppleEventsUsageDescription</key><string>Приложению нужен доступ к диалогам выбора файла.</string>

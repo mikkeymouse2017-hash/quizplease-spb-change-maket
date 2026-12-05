@@ -57,23 +57,16 @@
    Либо первый раз откройте через контекстное меню → **Открыть**.
 3. Запустите двойным щелчком. Папка результата `~/Documents/QuizPlease SPB` создастся сама.
 
-Версию Photoshop приложение определяет само: поддерживаются `Adobe Photoshop 2023`, `2024`, `2025`, `2026`, а также старые имена вида `Adobe Photoshop CC ...`. Если Photoshop стоит в нестандартном месте и не находится, откройте:
+Версию Photoshop приложение определяет само: поддерживаются `Adobe Photoshop 2023`, `2024`, `2025`, `2026`, а также старые имена вида `Adobe Photoshop CC ...`. Поиск идёт и в `/Applications`, и во вложенных папках Adobe (например, `/Applications/Adobe Photoshop 2026/Adobe Photoshop 2026.app`), выбирается самая новая установленная версия. Если Photoshop был закрыт, приложение сначала запускает его и затем передаёт скрипт — холодный запуск больше не приводит к ошибке «Не удалось запустить Photoshop».
+
+Если Photoshop стоит совсем в нестандартном месте (вне `/Applications`, и Spotlight его не находит), путь можно указать один раз — приложение прочитает этот файл при запуске:
 
 ```bash
-nano "/Applications/QuizPlease SPB.app/Contents/Resources/server.rb"
+mkdir -p "$HOME/Library/Application Support/QuizPlease SPB"
+echo "/полный/путь/Adobe Photoshop 2026.app" > "$HOME/Library/Application Support/QuizPlease SPB/photoshop_path.txt"
 ```
 
-найдите строку `PS_APP = detect_photoshop` и замените её на точное имя приложения, например:
-
-```ruby
-PS_APP = 'Adobe Photoshop 2024'
-```
-
-После правки переподпишите бандл:
-
-```bash
-codesign --force --deep -s - "/Applications/QuizPlease SPB.app"
-```
+После этого закройте и снова откройте приложение. Редактировать файлы внутри `.app` не нужно.
 
 Никаких дополнительных библиотек, Ruby, браузера или Xcode ставить не нужно — используется системный Ruby macOS.
 
